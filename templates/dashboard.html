@@ -21,11 +21,15 @@
     </div>
   </div>
 
-  <!-- Dashboard Header -->
-  <section class="dash-header no-print">
-    <div>
-      <p class="eyebrow">Overview &middot; {{ month_label }}</p>
-      <h1 class="dash-title">Hi, {{ user['name'].split()[0] }}</h1>
+  <!-- Dashboard Hero Banner -->
+  <section class="dash-hero no-print">
+    <div class="dash-hero-copy">
+      <p class="eyebrow hero-eyebrow">
+        <span class="eyebrow-dot" aria-hidden="true"></span>
+        Overview &middot; {{ month_label }}
+      </p>
+      <h1 class="dash-title hero-title">Hi, {{ user['name'].split()[0] }}</h1>
+      <p class="hero-subtitle">Track expenses, import CSV or PDF statements, and stay ahead of your goals.</p>
     </div>
 
     <div class="dash-controls">
@@ -36,7 +40,7 @@
           type="month"
           name="month"
           value="{{ selected_month }}"
-          class="month-input"
+          class="month-input hero-input"
           aria-label="Select month"
         />
         {% if selected_category %}
@@ -47,18 +51,23 @@
         {% endif %}
       </form>
 
-      <a href="{{ url_for('import_statement') }}" class="btn btn-secondary btn-sm">Import</a>
+      <a href="{{ url_for('import_statement') }}" class="btn btn-glass btn-sm">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
+        </svg>
+        <span>Import CSV or PDF</span>
+      </a>
       <a
         href="{{ url_for('export_csv', month=selected_month, category=selected_category or None, type=selected_type or None) }}"
-        class="btn btn-secondary btn-sm"
+        class="btn btn-glass btn-sm"
         title="Download filtered transactions CSV"
       >Export CSV</a>
-      <button type="button" class="btn btn-secondary btn-sm" id="print-report-btn">Print</button>
-      <button type="button" class="btn btn-ghost btn-sm" id="open-demo-modal">
+      <button type="button" class="btn btn-glass btn-sm" id="print-report-btn">Print</button>
+      <button type="button" class="btn btn-glass-subtle btn-sm" id="open-demo-modal">
         Demo{% if demo_tx_count %} ({{ demo_tx_count }}){% endif %}
       </button>
 
-      <button type="button" class="btn btn-primary" id="open-add-modal">
+      <button type="button" class="btn btn-hero-primary" id="open-add-modal">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
           <path d="M12 5v14M5 12h14"/>
         </svg>
@@ -127,7 +136,7 @@
 
   <!-- KPI Cards -->
   <section class="kpi-grid" aria-label="Key financial metrics">
-    <article class="kpi-card">
+    <article class="kpi-card kpi-card-income">
       <div class="kpi-top">
         <span class="kpi-label">Monthly Income</span>
         <span class="kpi-icon kpi-income" aria-hidden="true">
@@ -140,7 +149,7 @@
       <span class="kpi-foot">{{ month_label }}</span>
     </article>
 
-    <article class="kpi-card">
+    <article class="kpi-card kpi-card-expense">
       <div class="kpi-top">
         <span class="kpi-label">Monthly Expense</span>
         <span class="kpi-icon kpi-expense" aria-hidden="true">
@@ -153,7 +162,7 @@
       <span class="kpi-foot">{{ month_label }}</span>
     </article>
 
-    <article class="kpi-card">
+    <article class="kpi-card kpi-card-weekly">
       <div class="kpi-top">
         <span class="kpi-label">Weekly Expense</span>
         <span class="kpi-icon kpi-weekly" aria-hidden="true">
@@ -162,11 +171,11 @@
           </svg>
         </span>
       </div>
-      <p class="kpi-value">{{ currency }}{{ weekly_expense|money }}</p>
+      <p class="kpi-value text-amber">{{ currency }}{{ weekly_expense|money }}</p>
       <span class="kpi-foot">Last 7 days</span>
     </article>
 
-    <article class="kpi-card">
+    <article class="kpi-card kpi-card-balance">
       <div class="kpi-top">
         <span class="kpi-label">Balance</span>
         <span class="kpi-icon kpi-balance" aria-hidden="true">
@@ -175,7 +184,7 @@
           </svg>
         </span>
       </div>
-      <p class="kpi-value {% if balance < 0 %}text-expense{% else %}text-income{% endif %}">
+      <p class="kpi-value {% if balance < 0 %}text-expense{% else %}text-indigo{% endif %}">
         {% if balance < 0 %}-{% endif %}{{ currency }}{{ (balance|abs)|money }}
       </p>
       <span class="kpi-foot">
@@ -187,7 +196,7 @@
       </span>
     </article>
 
-    <article class="kpi-card">
+    <article class="kpi-card kpi-card-budget">
       <div class="kpi-top">
         <span class="kpi-label">Budget Used</span>
         <span class="kpi-icon kpi-budget" aria-hidden="true">
@@ -197,7 +206,7 @@
           </svg>
         </span>
       </div>
-      <p class="kpi-value {% if monthly_budget > 0 and budget_used_pct > 100 %}text-expense{% elif monthly_budget > 0 and budget_used_pct >= 80 %}text-warning{% endif %}">
+      <p class="kpi-value {% if monthly_budget > 0 and budget_used_pct > 100 %}text-expense{% elif monthly_budget > 0 and budget_used_pct >= 80 %}text-warning{% else %}text-teal{% endif %}">
         {% if monthly_budget > 0 %}{{ "%.1f"|format(budget_used_pct) }}%{% else %}&mdash;{% endif %}
       </p>
       {% if monthly_budget > 0 %}
@@ -227,7 +236,7 @@
         <canvas id="categoryChart" aria-label="Expense breakdown doughnut chart" role="img"></canvas>
         <div class="chart-empty hidden" id="category-empty">
           <p>No expenses recorded for {{ month_label }} yet.</p>
-          <span>Add an expense or import a CSV to see your breakdown.</span>
+          <span>Add an expense or import a CSV or PDF to see your breakdown.</span>
         </div>
       </div>
     </article>
@@ -701,7 +710,7 @@
           {% if selected_category or selected_type %}
             No entries match your active filters. Try resetting filters or adding a new transaction.
           {% else %}
-            Add a transaction, <a href="{{ url_for('import_statement') }}" class="inline-link">import a CSV statement</a>, or load 3 months of {{ currency }} demo data.
+            Add a transaction, <a href="{{ url_for('import_statement') }}" class="inline-link">import a CSV or PDF statement</a>, or load 3 months of {{ currency }} demo data.
           {% endif %}
         </p>
         <div class="btn-group no-print" style="justify-content: center;">
