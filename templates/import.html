@@ -31,21 +31,26 @@
           Auto-detects <strong>Date / Txn Date</strong>, <strong>Description / Narration</strong>, <strong>Debit / Withdrawal</strong>, <strong>Credit / Deposit</strong>, and <strong>Amount</strong>. Max 2 MB — zero files stored on disk.
         </p>
       </div>
-      <span class="chip chip-soft">Low-RAM Safe</span>
+      <span class="chip chip-primary">CSV or PDF</span>
     </div>
 
     <form method="POST" action="{{ url_for('import_preview') }}" enctype="multipart/form-data" class="upload-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
       <label class="dropzone" for="statement-file">
-        <input id="statement-file" name="statement_file" type="file" accept=".csv,.txt,.pdf" required />
+        <input id="statement-file" name="statement_file" type="file" accept=".csv,.txt,.pdf,application/pdf,text/csv" required />
         <div class="dropzone-inner">
-          <span class="empty-icon" aria-hidden="true">
+          <span class="empty-icon dropzone-icon" aria-hidden="true">
             <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
             </svg>
           </span>
-          <strong id="upload-file-label">Choose a CSV bank statement (or simple text PDF fallback)</strong>
-          <span class="dropzone-hint">Supports Indian &amp; global bank exports &middot; Auto-categorizes via your {{ custom_rule_count }} custom rule(s) + built-in keywords</span>
+          <strong id="upload-file-label">Choose a CSV or PDF bank statement</strong>
+          <span class="dropzone-hint">Extracts tables &amp; transaction lines (Date, Description/Narration, Debit, Credit) automatically &middot; Auto-categorizes via your {{ custom_rule_count }} custom rule(s) + built-in keywords</span>
+          <span class="format-badges">
+            <span class="chip chip-income">.CSV</span>
+            <span class="chip chip-indigo">.PDF</span>
+            <span class="chip chip-soft">Max 2 MB</span>
+          </span>
         </div>
       </label>
 
@@ -82,7 +87,7 @@
         <div class="alert-banner alert-warning" style="margin-bottom: 14px;">
           <div class="alert-body">
             <strong>Preview Capped</strong>
-            <p>Only the first {{ preview_rows|length }} rows are shown to keep memory usage low. Split larger statements into monthly CSVs.</p>
+            <p>Only the first {{ preview_rows|length }} rows are shown to keep memory usage low. Split larger statements into monthly CSV or PDF files.</p>
           </div>
         </div>
       {% endif %}
