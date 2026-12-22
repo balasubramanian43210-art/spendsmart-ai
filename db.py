@@ -23,8 +23,19 @@ def get_db_connection(db_path: Optional[str] = None) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_column(
+    conn: sqlite3.Connection, table: str, column: str, definition: str
+) -> None:
+    """Add a column to an existing SQLite table if it is missing."""
+    existing = {
+        row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+    }
+    if column not in existing:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
 def init_db(db_path: Optional[str] = None) -> None:
-    """Create the users and transactions tables if they do not already exist."""
+    """Create all SpendSmart AI tables and apply lightweight migrations safely."""
     with closing(get_db_connection(db_path)) as conn:
         conn.executescript(
             """
@@ -44,14 +55,60 @@ def init_db(db_path: Optional[str] = None) -> None:
                 amount REAL NOT NULL CHECK (amount > 0),
                 description TEXT NOT NULL DEFAULT '',
                 date TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'manual',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
             );
 
             CREATE INDEX IF NOT EXISTS idx_transactions_user_date
                 ON transactions (user_id, date);
+
+            CREATE INDEX IF NOT EXISTS idx_transactions_user_dedup
+                ON transactions (user_id, date, amount, description);
+
+            CREATE TABLE IF NOT EXISTS budgets (
+                user_id INTEGER PRIMARY KEY,
+                monthly_budget REAL NOT NULL DEFAULT 0 CHECK (monthly_budget >= 0),
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS category_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                keyword TEXT NOT NULL,
+                category TEXT NOT NULL,
+                tx_type TEXT NOT NULL DEFAULT 'expense' CHECK (tx_type IN ('income', 'expense')),
+                source TEXT NOT NULL DEFAULT 'manual',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (user_id, keyword),
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_category_rules_user
+                ON category_rules (user_id);
+
+            CREATE TABLE IF NOT EXISTS savings_goals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                target_amount REAL NOT NULL CHECK (target_amount > 0),
+                current_amount REAL NOT NULL DEFAULT 0 CHECK (current_amount >= 0),
+                target_date TEXT,
+                source TEXT NOT NULL DEFAULT 'manual',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_savings_goals_user
+                ON savings_goals (user_id);
             """
         )
+        # Lightweight additive migrations for existing spendsmart.db files.
+        _ensure_column(conn, "transactions", "source", "TEXT NOT NULL DEFAULT 'manual'")
+        _ensure_column(conn, "category_rules", "source", "TEXT NOT NULL DEFAULT 'manual'")
+        _ensure_column(conn, "savings_goals", "source", "TEXT NOT NULL DEFAULT 'manual'")
         conn.commit()
 
 

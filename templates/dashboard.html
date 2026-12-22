@@ -9,8 +9,20 @@
   data-currency="{{ currency }}"
   data-charts-url="{{ url_for('api_charts', month=selected_month) }}"
 >
+  <!-- Print-Only Report Header -->
+  <div class="print-header print-only">
+    <div>
+      <h1>SpendSmart AI — Financial Report</h1>
+      <p>{{ user['name'] }} ({{ user['email'] }}) &middot; Period: <strong>{{ month_label }}</strong></p>
+    </div>
+    <div class="print-meta">
+      <p>Currency: {{ currency }}</p>
+      <p>Generated: {{ today_iso }}</p>
+    </div>
+  </div>
+
   <!-- Dashboard Header -->
-  <section class="dash-header">
+  <section class="dash-header no-print">
     <div>
       <p class="eyebrow">Overview &middot; {{ month_label }}</p>
       <h1 class="dash-title">Hi, {{ user['name'].split()[0] }}</h1>
@@ -34,6 +46,17 @@
           <input type="hidden" name="type" value="{{ selected_type }}" />
         {% endif %}
       </form>
+
+      <a href="{{ url_for('import_statement') }}" class="btn btn-secondary btn-sm">Import</a>
+      <a
+        href="{{ url_for('export_csv', month=selected_month, category=selected_category or None, type=selected_type or None) }}"
+        class="btn btn-secondary btn-sm"
+        title="Download filtered transactions CSV"
+      >Export CSV</a>
+      <button type="button" class="btn btn-secondary btn-sm" id="print-report-btn">Print</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="open-demo-modal">
+        Demo{% if demo_tx_count %} ({{ demo_tx_count }}){% endif %}
+      </button>
 
       <button type="button" class="btn btn-primary" id="open-add-modal">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
@@ -66,6 +89,42 @@
     </section>
   {% endif %}
 
+  <!-- Spending Spike Alerts Banner (Feature 4) -->
+  {% if spikes %}
+    <section class="card spike-card" role="region" aria-label="Spending spike alerts">
+      <div class="card-header">
+        <div class="ai-heading">
+          <span class="spike-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>
+            </svg>
+          </span>
+          <div>
+            <h2 class="card-title">Spending Spike Alerts ({{ spikes|length }})</h2>
+            <p class="card-subtitle">Outlier transactions significantly above your category average</p>
+          </div>
+        </div>
+        <span class="chip chip-danger">Review</span>
+      </div>
+
+      <div class="spike-grid">
+        {% for s in spikes %}
+          <div class="spike-item spike-{{ s.severity }}">
+            <div class="spike-top">
+              <span class="cat-badge cat-{{ s.category|lower|replace(' ', '-') }}">{{ s.category }}</span>
+              <span class="spike-ratio">{{ s.ratio }}x avg</span>
+            </div>
+            <p class="spike-desc" title="{{ s.description }}">{{ s.description }}</p>
+            <div class="spike-nums">
+              <strong class="text-expense">{{ currency }}{{ s.amount|money }}</strong>
+              <span>vs {{ currency }}{{ s.category_avg|money }} avg &middot; {{ s.date }}</span>
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+
   <!-- KPI Cards -->
   <section class="kpi-grid" aria-label="Key financial metrics">
     <article class="kpi-card">
@@ -77,7 +136,7 @@
           </svg>
         </span>
       </div>
-      <p class="kpi-value text-income">{{ currency }}{{ "%.2f"|format(monthly_income) }}</p>
+      <p class="kpi-value text-income">{{ currency }}{{ monthly_income|money }}</p>
       <span class="kpi-foot">{{ month_label }}</span>
     </article>
 
@@ -90,7 +149,7 @@
           </svg>
         </span>
       </div>
-      <p class="kpi-value text-expense">{{ currency }}{{ "%.2f"|format(monthly_expense) }}</p>
+      <p class="kpi-value text-expense">{{ currency }}{{ monthly_expense|money }}</p>
       <span class="kpi-foot">{{ month_label }}</span>
     </article>
 
@@ -103,7 +162,7 @@
           </svg>
         </span>
       </div>
-      <p class="kpi-value">{{ currency }}{{ "%.2f"|format(weekly_expense) }}</p>
+      <p class="kpi-value">{{ currency }}{{ weekly_expense|money }}</p>
       <span class="kpi-foot">Last 7 days</span>
     </article>
 
@@ -117,7 +176,7 @@
         </span>
       </div>
       <p class="kpi-value {% if balance < 0 %}text-expense{% else %}text-income{% endif %}">
-        {% if balance < 0 %}-{% endif %}{{ currency }}{{ "%.2f"|format(balance|abs) }}
+        {% if balance < 0 %}-{% endif %}{{ currency }}{{ (balance|abs)|money }}
       </p>
       <span class="kpi-foot">
         {% if analysis.savings_rate is not none %}
@@ -162,13 +221,13 @@
           <h2 class="card-title">Category Breakdown</h2>
           <p class="card-subtitle">Expense share for {{ month_label }}</p>
         </div>
-        <span class="chip" id="doughnut-total">{{ currency }}{{ "%.2f"|format(monthly_expense) }}</span>
+        <span class="chip" id="doughnut-total">{{ currency }}{{ monthly_expense|money }}</span>
       </div>
       <div class="chart-stage doughnut-stage">
         <canvas id="categoryChart" aria-label="Expense breakdown doughnut chart" role="img"></canvas>
         <div class="chart-empty hidden" id="category-empty">
           <p>No expenses recorded for {{ month_label }} yet.</p>
-          <span>Add an expense to see your category breakdown.</span>
+          <span>Add an expense or import a CSV to see your breakdown.</span>
         </div>
       </div>
     </article>
@@ -184,6 +243,235 @@
       <div class="chart-stage line-stage">
         <canvas id="trendChart" aria-label="Last 30 days spending trend line chart" role="img"></canvas>
       </div>
+    </article>
+  </section>
+
+  <!-- Feature 6: Financial Health Score (0-100) + What-If Simulator -->
+  <section class="insights-grid" aria-label="Financial health score and simulator">
+    <article class="card health-card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Financial Health Score</h2>
+          <p class="card-subtitle">0–100 composite across savings, budget, balance, goals &amp; stability</p>
+        </div>
+        <span class="chip chip-{{ health_score.color }}">Grade {{ health_score.grade }} &middot; {{ health_score.label }}</span>
+      </div>
+
+      <div class="health-body">
+        <div
+          class="score-ring score-{{ health_score.color }}"
+          style="--score-deg: {{ health_score.score * 3.6 }}deg;"
+          aria-label="Health score {{ health_score.score }} out of 100"
+        >
+          <div class="score-ring-inner">
+            <strong id="health-score-value">{{ health_score.score }}</strong>
+            <span>/ 100</span>
+          </div>
+        </div>
+
+        <ul class="score-breakdown">
+          {% for item in health_score.breakdown %}
+            <li>
+              <div class="score-row-top">
+                <span class="score-label">{{ item.label }}</span>
+                <span class="score-pts">{{ item.score }}/{{ item.max }}</span>
+              </div>
+              <div class="mini-progress">
+                <div class="mini-progress-fill fill-ok" style="width: {{ (item.score / item.max * 100)|round }}%"></div>
+              </div>
+              <span class="score-note">{{ item.note }}</span>
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </article>
+
+    <article class="card simulator-card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">What-If Simulator</h2>
+          <p class="card-subtitle">Slide category cuts (%) to preview monthly &amp; annual savings</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm no-print" id="whatif-reset-btn">Reset</button>
+      </div>
+
+      <div class="whatif-summary">
+        <div>
+          <span class="stat-label">Monthly Saved</span>
+          <strong class="stat-val text-income" id="whatif-saved-month">{{ currency }}0.00</strong>
+        </div>
+        <div>
+          <span class="stat-label">Yearly Impact</span>
+          <strong class="stat-val text-income" id="whatif-saved-year">{{ currency }}0.00</strong>
+        </div>
+        <div>
+          <span class="stat-label">Projected Score</span>
+          <strong class="stat-val" id="whatif-proj-score">{{ health_score.score }}/100</strong>
+        </div>
+      </div>
+
+      <div id="whatif-sliders" class="whatif-sliders no-print">
+        <p class="card-subtitle">Add or import expenses to simulate category reductions.</p>
+      </div>
+
+      <div class="chart-stage whatif-stage">
+        <canvas id="whatIfChart" aria-label="What-if current vs projected spending chart" role="img"></canvas>
+      </div>
+    </article>
+  </section>
+
+  <!-- Feature 5: Daily Safe-to-Spend Meter & Savings Goals Snapshot -->
+  <section class="insights-grid" aria-label="Safe to spend and savings goals">
+    <article class="card runway-card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Daily Safe-to-Spend Runway</h2>
+          <p class="card-subtitle">{{ safe_to_spend.cap_label }} &middot; {{ safe_to_spend.days_remaining }} day(s) remaining</p>
+        </div>
+        <span class="chip {% if safe_to_spend.status == 'danger' %}chip-danger{% elif safe_to_spend.status == 'warning' %}chip-warning{% endif %}">
+          {% if safe_to_spend.status == 'danger' %}Over Limit{% elif safe_to_spend.status == 'warning' %}Slow Down{% elif safe_to_spend.status == 'neutral' %}Set Cap{% else %}Healthy{% endif %}
+        </span>
+      </div>
+
+      <div class="runway-big">
+        <span class="runway-amount {% if safe_to_spend.status == 'danger' %}text-expense{% else %}text-income{% endif %}">
+          {{ currency }}{{ safe_to_spend.daily_safe|money }}
+        </span>
+        <span class="runway-unit">/ day safe</span>
+      </div>
+
+      <div class="progress-track">
+        <div
+          class="progress-fill {% if safe_to_spend.status == 'danger' %}fill-danger{% elif safe_to_spend.status == 'warning' %}fill-warning{% else %}fill-ok{% endif %}"
+          style="width: {{ safe_to_spend.meter_pct }}%"
+        ></div>
+      </div>
+
+      <div class="budget-stats" style="margin-top: 14px; margin-bottom: 0;">
+        <div>
+          <span class="stat-label">Remaining Pool</span>
+          <strong class="stat-val {% if safe_to_spend.available_pool < 0 %}text-expense{% endif %}">{{ currency }}{{ safe_to_spend.available_pool|money }}</strong>
+        </div>
+        <div>
+          <span class="stat-label">Avg / Day</span>
+          <strong class="stat-val">{{ currency }}{{ safe_to_spend.avg_daily_spend|money }}</strong>
+        </div>
+        <div>
+          <span class="stat-label">Runway</span>
+          <strong class="stat-val">{{ safe_to_spend.runway_days }}d</strong>
+        </div>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Savings Goals</h2>
+          <p class="card-subtitle">
+            {% if avg_goals_pct is not none %}{{ avg_goals_pct }}% average progress across {{ goals|length }} goal(s){% else %}Track targets in {{ currency }}{% endif %}
+          </p>
+        </div>
+        <a href="{{ url_for('list_goals') }}" class="btn btn-secondary btn-sm no-print">Manage Goals</a>
+      </div>
+
+      {% if goals %}
+        <div class="goal-mini-list">
+          {% for g in goals[:3] %}
+            <div class="goal-mini-item">
+              <div class="score-row-top">
+                <strong>{{ g.name }}</strong>
+                <span class="score-pts">{{ currency }}{{ g.current_amount|money }} / {{ currency }}{{ g.target_amount|money }}</span>
+              </div>
+              <div class="mini-progress">
+                <div class="mini-progress-fill {% if g.completed %}fill-income{% else %}fill-ok{% endif %}" style="width: {{ g.progress_pct }}%"></div>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="budget-empty-note" style="margin-bottom: 0;">
+          No savings goals yet. <a href="{{ url_for('list_goals') }}" class="inline-link">Create your first goal</a> to boost your Financial Health Score.
+        </div>
+      {% endif %}
+    </article>
+  </section>
+
+  <!-- Features 3 & 7: Recurring Bills Detector + Merchant Insights -->
+  <section class="insights-grid" aria-label="Recurring bills and merchant insights">
+    <article class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Recurring Bills Detector</h2>
+          <p class="card-subtitle">Repeated monthly debits across the last 6 months</p>
+        </div>
+        <span class="chip chip-warning">Est. {{ currency }}{{ recurring.estimated_monthly_total|money }}/mo</span>
+      </div>
+
+      {% if recurring['items'] %}
+        <div class="compact-list">
+          {% for bill in recurring['items'] %}
+            <div class="compact-row">
+              <div>
+                <strong>{{ bill.merchant }}</strong>
+                <span class="row-sub">{{ bill.category }} &middot; {{ bill.occurrences }} mo &middot; Next est. {{ bill.next_due_est or '—' }}</span>
+              </div>
+              <strong class="tx-amount text-expense">{{ currency }}{{ bill.avg_amount|money }}</strong>
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="budget-empty-note" style="margin-bottom: 0;">
+          Log or import at least 2 months of statements (or click <strong>Demo</strong> above) to auto-detect recurring subscriptions and bills.
+        </div>
+      {% endif %}
+    </article>
+
+    <article class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Merchant Insights</h2>
+          <p class="card-subtitle">Top payees for {{ month_label }} ({{ merchants.total_merchants }} unique)</p>
+        </div>
+        <div class="tab-toggle no-print" role="tablist" aria-label="Sort merchants">
+          <button type="button" class="tab-btn active" data-merchant-tab="spend">By Spend</button>
+          <button type="button" class="tab-btn" data-merchant-tab="count">By Count</button>
+        </div>
+      </div>
+
+      {% if merchants.by_spend %}
+        <div class="compact-list" id="merchants-by-spend">
+          {% for m in merchants.by_spend %}
+            <div class="compact-row merchant-row">
+              <div class="merchant-info">
+                <div class="score-row-top">
+                  <strong>{{ m.merchant }}</strong>
+                  <span class="row-sub-inline">{{ m.count }} txn{% if m.count != 1 %}s{% endif %} &middot; {{ m.share_pct }}%</span>
+                </div>
+                <div class="mini-progress">
+                  <div class="mini-progress-fill fill-indigo" style="width: {{ m.share_pct }}%"></div>
+                </div>
+              </div>
+              <strong class="tx-amount">{{ currency }}{{ m.total|money }}</strong>
+            </div>
+          {% endfor %}
+        </div>
+
+        <div class="compact-list hidden" id="merchants-by-count">
+          {% for m in merchants.by_count %}
+            <div class="compact-row merchant-row">
+              <div>
+                <strong>{{ m.merchant }}</strong>
+                <span class="row-sub">{{ m.category }} &middot; Avg {{ currency }}{{ m.avg_ticket|money }}/txn</span>
+              </div>
+              <span class="chip chip-indigo">{{ m.count }}x &middot; {{ currency }}{{ m.total|money }}</span>
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="budget-empty-note" style="margin-bottom: 0;">
+          No expenses recorded for {{ month_label }} yet.
+        </div>
+      {% endif %}
     </article>
   </section>
 
@@ -229,16 +517,16 @@
         <div class="budget-stats">
           <div>
             <span class="stat-label">Spent</span>
-            <strong class="stat-val">{{ currency }}{{ "%.2f"|format(monthly_expense) }}</strong>
+            <strong class="stat-val">{{ currency }}{{ monthly_expense|money }}</strong>
           </div>
           <div>
             <span class="stat-label">Limit</span>
-            <strong class="stat-val">{{ currency }}{{ "%.2f"|format(monthly_budget) }}</strong>
+            <strong class="stat-val">{{ currency }}{{ monthly_budget|money }}</strong>
           </div>
           <div>
             <span class="stat-label">{% if budget_remaining < 0 %}Over by{% else %}Remaining{% endif %}</span>
             <strong class="stat-val {% if budget_remaining < 0 %}text-expense{% else %}text-income{% endif %}">
-              {{ currency }}{{ "%.2f"|format(budget_remaining|abs) }}
+              {{ currency }}{{ (budget_remaining|abs)|money }}
             </strong>
           </div>
         </div>
@@ -257,7 +545,7 @@
         </div>
       {% endif %}
 
-      <form method="POST" action="{{ url_for('update_budget') }}" class="budget-form">
+      <form method="POST" action="{{ url_for('update_budget') }}" class="budget-form no-print">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
         <input type="hidden" name="return_month" value="{{ selected_month }}" />
         <input type="hidden" name="return_category" value="{{ selected_category }}" />
@@ -271,7 +559,7 @@
               name="monthly_budget"
               step="0.01"
               min="0"
-              placeholder="e.g. 1500.00"
+              placeholder="e.g. 50000.00"
               value="{{ '%.2f'|format(monthly_budget) if monthly_budget > 0 else '' }}"
               aria-label="Monthly budget amount"
               required
@@ -295,7 +583,7 @@
         </p>
       </div>
 
-      <form method="GET" action="{{ url_for('dashboard') }}" class="filter-bar">
+      <form method="GET" action="{{ url_for('dashboard') }}" class="filter-bar no-print">
         <input type="hidden" name="month" value="{{ selected_month }}" />
 
         <select name="category" aria-label="Filter by category" class="filter-select">
@@ -335,7 +623,7 @@
               <th>Description</th>
               <th>Type</th>
               <th class="text-right">Amount</th>
-              <th class="text-right">Actions</th>
+              <th class="text-right no-print">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -346,17 +634,25 @@
                   <span class="cat-badge cat-{{ tx['category']|lower|replace(' ', '-') }}">
                     {{ tx['category'] }}
                   </span>
+                  {% if tx['id'] in spike_ids %}
+                    <span class="mini-tag tag-spike" title="Outlier vs category average">Spike</span>
+                  {% endif %}
                 </td>
-                <td class="tx-desc">{{ tx['description'] or '—' }}</td>
+                <td class="tx-desc">
+                  {{ tx['description'] or '—' }}
+                  {% if tx['source'] == 'demo' %}
+                    <span class="mini-tag tag-demo">Demo</span>
+                  {% endif %}
+                </td>
                 <td>
                   <span class="type-pill type-{{ tx['type'] }}">
                     {{ tx['type']|capitalize }}
                   </span>
                 </td>
                 <td class="text-right tx-amount {% if tx['type'] == 'income' %}text-income{% else %}text-expense{% endif %}">
-                  {% if tx['type'] == 'income' %}+{% else %}-{% endif %}{{ currency }}{{ "%.2f"|format(tx['amount']) }}
+                  {% if tx['type'] == 'income' %}+{% else %}-{% endif %}{{ currency }}{{ tx['amount']|money }}
                 </td>
-                <td class="text-right tx-actions">
+                <td class="text-right tx-actions no-print">
                   <button
                     type="button"
                     class="icon-btn"
@@ -379,7 +675,7 @@
                     class="icon-btn icon-btn-danger"
                     data-delete-tx
                     data-id="{{ tx['id'] }}"
-                    data-label="{{ tx['category'] }} ({{ currency }}{{ '%.2f'|format(tx['amount']) }})"
+                    data-label="{{ tx['category'] }} ({{ currency }}{{ tx['amount']|money }})"
                     aria-label="Delete transaction"
                     title="Delete"
                   >
@@ -405,17 +701,23 @@
           {% if selected_category or selected_type %}
             No entries match your active filters. Try resetting filters or adding a new transaction.
           {% else %}
-            Click <strong>Add Transaction</strong> to log your first income or expense for {{ month_label }}.
+            Add a transaction, <a href="{{ url_for('import_statement') }}" class="inline-link">import a CSV statement</a>, or load 3 months of {{ currency }} demo data.
           {% endif %}
         </p>
-        <button type="button" class="btn btn-primary btn-sm" data-open-add-shortcut>Add Transaction</button>
+        <div class="btn-group no-print" style="justify-content: center;">
+          <button type="button" class="btn btn-primary btn-sm" data-open-add-shortcut>Add Transaction</button>
+          <form method="POST" action="{{ url_for('seed_demo_data') }}" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+            <button type="submit" class="btn btn-secondary btn-sm">Load Demo Data ({{ currency }})</button>
+          </form>
+        </div>
       </div>
     {% endif %}
   </section>
 </div>
 
 <!-- Add / Edit Transaction Modal -->
-<div class="modal-backdrop hidden" id="tx-modal" role="dialog" aria-modal="true" aria-labelledby="tx-modal-title">
+<div class="modal-backdrop hidden no-print" id="tx-modal" role="dialog" aria-modal="true" aria-labelledby="tx-modal-title">
   <div class="modal-card">
     <div class="modal-header">
       <h2 id="tx-modal-title">Add Transaction</h2>
@@ -452,27 +754,11 @@
       <div class="form-row-2">
         <div class="field">
           <label for="tx-amount">Amount ({{ currency }})</label>
-          <input
-            id="tx-amount"
-            name="amount"
-            type="number"
-            step="0.01"
-            min="0.01"
-            placeholder="0.00"
-            required
-          />
+          <input id="tx-amount" name="amount" type="number" step="0.01" min="0.01" placeholder="0.00" required />
         </div>
-
         <div class="field">
           <label for="tx-date">Date</label>
-          <input
-            id="tx-date"
-            name="date"
-            type="date"
-            value="{{ today_iso }}"
-            data-default-date="{{ today_iso }}"
-            required
-          />
+          <input id="tx-date" name="date" type="date" value="{{ today_iso }}" data-default-date="{{ today_iso }}" required />
         </div>
       </div>
 
@@ -494,13 +780,7 @@
 
       <div class="field">
         <label for="tx-description">Description <span class="optional-tag">(optional)</span></label>
-        <input
-          id="tx-description"
-          name="description"
-          type="text"
-          maxlength="200"
-          placeholder="e.g. Lunch at campus cafe"
-        />
+        <input id="tx-description" name="description" type="text" maxlength="200" placeholder="e.g. Swiggy lunch order" />
       </div>
 
       <div class="modal-actions">
@@ -512,7 +792,7 @@
 </div>
 
 <!-- Delete Confirmation Modal -->
-<div class="modal-backdrop hidden" id="delete-modal" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+<div class="modal-backdrop hidden no-print" id="delete-modal" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
   <div class="modal-card modal-sm">
     <div class="modal-header">
       <h2 id="delete-modal-title">Delete Transaction?</h2>
@@ -526,12 +806,40 @@
       <input type="hidden" name="return_month" value="{{ selected_month }}" />
       <input type="hidden" name="return_category" value="{{ selected_category }}" />
       <input type="hidden" name="return_type" value="{{ selected_type }}" />
-
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" data-close-delete>Cancel</button>
         <button type="submit" class="btn btn-danger">Delete</button>
       </div>
     </form>
+  </div>
+</div>
+
+<!-- Demo Seed / Safe Reset Modal (Feature 8) -->
+<div class="modal-backdrop hidden no-print" id="demo-modal" role="dialog" aria-modal="true" aria-labelledby="demo-modal-title">
+  <div class="modal-card modal-sm">
+    <div class="modal-header">
+      <h2 id="demo-modal-title">Demo Data Manager</h2>
+      <button type="button" class="modal-close" data-close-demo aria-label="Close modal">&times;</button>
+    </div>
+    <p class="modal-copy">
+      Load 3 months of realistic {{ currency }} transactions (recurring bills, a spike outlier, goals &amp; rules) to review every feature at once. All seeded rows are safely tagged as <strong>Demo</strong>.
+    </p>
+
+    <div class="form-stack">
+      <form method="POST" action="{{ url_for('seed_demo_data') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <button type="submit" class="btn btn-primary btn-block">Load / Refresh Demo Dataset ({{ currency }})</button>
+      </form>
+
+      <form method="POST" action="{{ url_for('reset_demo_data') }}" class="reset-box">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <label class="checkbox-label">
+          <input type="checkbox" name="reset_all" value="1" />
+          <span>Also clear my manual &amp; imported data (full account reset)</span>
+        </label>
+        <button type="submit" class="btn btn-danger btn-block btn-sm">Clear Demo Data</button>
+      </form>
+    </div>
   </div>
 </div>
 {% endblock %}

@@ -15,7 +15,7 @@
   <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
 </head>
 <body class="{% block body_class %}{% endblock %}">
-  <header class="navbar">
+  <header class="navbar no-print">
     <div class="container navbar-inner">
       <a class="brand" href="{{ url_for('index') }}">
         <span class="brand-icon" aria-hidden="true">
@@ -27,7 +27,16 @@
         <span class="brand-text">SpendSmart <span>AI</span></span>
       </a>
 
-      <nav class="nav-actions" aria-label="Main navigation">
+      {% if session.get('user_id') %}
+        <nav class="nav-links" aria-label="App sections">
+          <a href="{{ url_for('dashboard') }}" class="nav-link {% if request.endpoint == 'dashboard' %}active{% endif %}">Dashboard</a>
+          <a href="{{ url_for('import_statement') }}" class="nav-link {% if request.endpoint in ('import_statement', 'import_preview') %}active{% endif %}">Import</a>
+          <a href="{{ url_for('list_rules') }}" class="nav-link {% if request.endpoint == 'list_rules' %}active{% endif %}">Rules</a>
+          <a href="{{ url_for('list_goals') }}" class="nav-link {% if request.endpoint == 'list_goals' %}active{% endif %}">Goals</a>
+        </nav>
+      {% endif %}
+
+      <nav class="nav-actions" aria-label="Account navigation">
         {% if session.get('user_id') %}
           <span class="user-chip">
             <span class="user-avatar" aria-hidden="true">{{ (session.get('user_name') or 'U')[0]|upper }}</span>
@@ -49,7 +58,7 @@
     <div class="container">
       {% with messages = get_flashed_messages(with_categories=true) %}
         {% if messages %}
-          <div class="flash-stack" role="status" aria-live="polite">
+          <div class="flash-stack no-print" role="status" aria-live="polite">
             {% for category, message in messages %}
               <div class="flash flash-{{ category }}">
                 <span>{{ message }}</span>
@@ -64,9 +73,9 @@
     </div>
   </main>
 
-  <footer class="footer">
+  <footer class="footer no-print">
     <div class="container footer-inner">
-      <p><strong>SpendSmart AI</strong> &middot; Smart personal expense tracking &amp; budget insights</p>
+      <p><strong>SpendSmart AI</strong> &middot; Smart personal expense tracking &amp; budget insights ({{ currency }})</p>
       <p class="footer-note">Powered by Flask, SQLite &amp; Chart.js</p>
     </div>
   </footer>

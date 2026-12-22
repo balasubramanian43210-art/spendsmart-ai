@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+{% block title %}Savings Goals & Runway · SpendSmart AI{% endblock %}
+
+{% block content %}
+<div class="dashboard">
+  <section class="dash-header">
+    <div>
+      <p class="eyebrow">Savings Goals &amp; Runway</p>
+      <h1 class="dash-title">Plan &amp; Track Your Targets</h1>
+    </div>
+    <div class="dash-controls">
+      <a href="{{ url_for('dashboard') }}" class="btn btn-ghost">Back to Dashboard</a>
+    </div>
+  </section>
+
+  <!-- Safe-to-Spend Runway Meter -->
+  <section class="insights-grid">
+    <article class="card runway-card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Daily Safe-to-Spend Meter</h2>
+          <p class="card-subtitle">Based on {{ safe_to_spend.cap_label }} &middot; {{ safe_to_spend.days_remaining }} day(s) left this month</p>
+        </div>
+        <span class="chip {% if safe_to_spend.status == 'danger' %}chip-danger{% elif safe_to_spend.status == 'warning' %}chip-warning{% endif %}">
+          {% if safe_to_spend.status == 'danger' %}Over Limit{% elif safe_to_spend.status == 'warning' %}Tight Pace{% else %}On Track{% endif %}
+        </span>
+      </div>
+
+      <div class="runway-big">
+        <span class="runway-amount {% if safe_to_spend.status == 'danger' %}text-expense{% else %}text-income{% endif %}">
+          {{ currency }}{{ safe_to_spend.daily_safe|money }}
+        </span>
+        <span class="runway-unit">/ day safe</span>
+      </div>
+
+      <div class="progress-track">
+        <div
+          class="progress-fill {% if safe_to_spend.status == 'danger' %}fill-danger{% elif safe_to_spend.status == 'warning' %}fill-warning{% else %}fill-ok{% endif %}"
+          style="width: {{ safe_to_spend.meter_pct }}%"
+        ></div>
+      </div>
+
+      <div class="budget-stats" style="margin-top: 14px; margin-bottom: 0;">
+        <div>
+          <span class="stat-label">Remaining Pool</span>
+          <strong class="stat-val {% if safe_to_spend.available_pool < 0 %}text-expense{% endif %}">{{ currency }}{{ safe_to_spend.available_pool|money }}</strong>
+        </div>
+        <div>
+          <span class="stat-label">Avg Daily Spend</span>
+          <strong class="stat-val">{{ currency }}{{ safe_to_spend.avg_daily_spend|money }}</strong>
+        </div>
+        <div>
+          <span class="stat-label">Runway at Pace</span>
+          <strong class="stat-val">{{ safe_to_spend.runway_days }} days</strong>
+        </div>
+      </div>
+    </article>
+
+    <!-- Create Goal Form -->
+    <article class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Create New Goal</h2>
+          <p class="card-subtitle">Total Saved: <strong>{{ currency }}{{ total_saved|money }}</strong> of {{ currency }}{{ total_target|money }}</p>
+        </div>
+      </div>
+
+      <form method="POST" action="{{ url_for('add_goal') }}" class="form-stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <div class="field">
+          <label for="goal-name">Goal Name</label>
+          <input id="goal-name" name="name" type="text" maxlength="80" placeholder="e.g. Emergency Fund, Goa Trip" required />
+        </div>
+        <div class="form-row-2">
+          <div class="field">
+            <label for="goal-target">Target Amount ({{ currency }})</label>
+            <input id="goal-target" name="target_amount" type="number" step="0.01" min="1" placeholder="50000" required />
+          </div>
+          <div class="field">
+            <label for="goal-current">Already Saved ({{ currency }})</label>
+            <input id="goal-current" name="current_amount" type="number" step="0.01" min="0" value="0" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="goal-date">Target Date <span class="optional-tag">(optional)</span></label>
+          <input id="goal-date" name="target_date" type="date" />
+        </div>
+        <button type="submit" class="btn btn-primary">Add Savings Goal</button>
+      </form>
+    </article>
+  </section>
+
+  <!-- Goals List -->
+  <section class="goals-grid">
+    {% if goals %}
+      {% for g in goals %}
+        <article class="card goal-card {% if g.completed %}goal-done{% endif %}">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">{{ g.name }}</h3>
+              <p class="card-subtitle">
+                {% if g.target_date %}
+                  Target: {{ g.target_date }}
+                  {% if g.completed %}
+                    &middot; Completed!
+                  {% elif g.overdue %}
+                    &middot; Past due
+                  {% elif g.days_left is not none %}
+                    &middot; {{ g.days_left }} day(s) left
+                  {% endif %}
+                {% else %}
+                  No deadline set
+                {% endif %}
+              </p>
+            </div>
+            <div class="tx-actions">
+              <button
+                type="button"
+                class="icon-btn"
+                data-edit-goal
+                data-id="{{ g.id }}"
+                data-name="{{ g.name }}"
+                data-target="{{ '%.2f'|format(g.target_amount) }}"
+                data-current="{{ '%.2f'|format(g.current_amount) }}"
+                data-date="{{ g.target_date }}"
+                aria-label="Edit goal"
+                title="Edit"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z"/>
+                </svg>
+              </button>
+              <form method="POST" action="{{ url_for('delete_goal', goal_id=g.id) }}" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+                <button type="submit" class="icon-btn icon-btn-danger" aria-label="Delete goal" title="Delete">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                  </svg>
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <div class="goal-amounts">
+            <strong>{{ currency }}{{ g.current_amount|money }}</strong>
+            <span>of {{ currency }}{{ g.target_amount|money }} ({{ g.progress_pct }}%)</span>
+          </div>
+
+          <div class="progress-track">
+            <div class="progress-fill {% if g.completed %}fill-income{% else %}fill-ok{% endif %}" style="width: {{ g.progress_pct }}%"></div>
+          </div>
+
+          <p class="progress-caption">
+            {% if g.completed %}
+              Target reached! Celebrate or roll excess into another goal.
+            {% else %}
+              {{ currency }}{{ g.remaining_amount|money }} remaining
+              {% if g.monthly_needed %}
+                &middot; Need <strong>{{ currency }}{{ g.monthly_needed|money }}/mo</strong> ({{ currency }}{{ g.daily_needed|money }}/day)
+              {% endif %}
+            {% endif %}
+          </p>
+
+          {% if not g.completed %}
+            <form method="POST" action="{{ url_for('contribute_goal', goal_id=g.id) }}" class="contribute-row">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+              <div class="currency-input">
+                <span class="currency-prefix">{{ currency }}</span>
+                <input type="number" name="amount" step="0.01" min="1" placeholder="Add amount" required aria-label="Contribution amount for {{ g.name }}" />
+              </div>
+              <button type="submit" class="btn btn-secondary btn-sm">+ Contribute</button>
+            </form>
+          {% endif %}
+        </article>
+      {% endfor %}
+    {% else %}
+      <section class="card empty-state" style="grid-column: 1 / -1;">
+        <h3>No savings goals yet</h3>
+        <p>Create your first goal above (or load Demo Data from the dashboard) to track progress in {{ currency }}.</p>
+      </section>
+    {% endif %}
+  </section>
+</div>
+
+<!-- Edit Goal Modal -->
+<div class="modal-backdrop hidden" id="goal-modal" role="dialog" aria-modal="true" aria-labelledby="goal-modal-title">
+  <div class="modal-card modal-sm">
+    <div class="modal-header">
+      <h2 id="goal-modal-title">Edit Savings Goal</h2>
+      <button type="button" class="modal-close" data-close-goal-modal aria-label="Close">&times;</button>
+    </div>
+    <form method="POST" action="" id="goal-edit-form" data-edit-template="/goals/__ID__/edit" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <div class="field">
+        <label for="edit-goal-name">Goal Name</label>
+        <input id="edit-goal-name" name="name" type="text" maxlength="80" required />
+      </div>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="edit-goal-target">Target ({{ currency }})</label>
+          <input id="edit-goal-target" name="target_amount" type="number" step="0.01" min="1" required />
+        </div>
+        <div class="field">
+          <label for="edit-goal-current">Saved ({{ currency }})</label>
+          <input id="edit-goal-current" name="current_amount" type="number" step="0.01" min="0" required />
+        </div>
+      </div>
+      <div class="field">
+        <label for="edit-goal-date">Target Date</label>
+        <input id="edit-goal-date" name="target_date" type="date" />
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-goal-modal>Cancel</button>
+        <button type="submit" class="btn btn-primary">Update Goal</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

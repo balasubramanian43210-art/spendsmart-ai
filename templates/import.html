@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% block title %}Import Statement · SpendSmart AI{% endblock %}
+
+{% block content %}
+<div class="dashboard">
+  <section class="dash-header">
+    <div>
+      <p class="eyebrow">Bank Statement Import</p>
+      <h1 class="dash-title">Upload CSV or PDF Statement</h1>
+    </div>
+
+    <div class="dash-controls">
+      <a href="{{ url_for('download_sample_csv') }}" class="btn btn-secondary">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>
+        </svg>
+        <span>Download Sample 1-Month CSV ({{ currency }})</span>
+      </a>
+      <a href="{{ url_for('list_rules') }}" class="btn btn-ghost">
+        Manage Rules ({{ custom_rule_count }})
+      </a>
+    </div>
+  </section>
+
+  <!-- Upload Card -->
+  <section class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">1. Parse Statement in Memory</h2>
+        <p class="card-subtitle">
+          Auto-detects <strong>Date / Txn Date</strong>, <strong>Description / Narration</strong>, <strong>Debit / Withdrawal</strong>, <strong>Credit / Deposit</strong>, and <strong>Amount</strong>. Max 2 MB — zero files stored on disk.
+        </p>
+      </div>
+      <span class="chip chip-soft">Low-RAM Safe</span>
+    </div>
+
+    <form method="POST" action="{{ url_for('import_preview') }}" enctype="multipart/form-data" class="upload-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <label class="dropzone" for="statement-file">
+        <input id="statement-file" name="statement_file" type="file" accept=".csv,.txt,.pdf" required />
+        <div class="dropzone-inner">
+          <span class="empty-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>
+            </svg>
+          </span>
+          <strong id="upload-file-label">Choose a CSV bank statement (or simple text PDF fallback)</strong>
+          <span class="dropzone-hint">Supports Indian &amp; global bank exports &middot; Auto-categorizes via your {{ custom_rule_count }} custom rule(s) + built-in keywords</span>
+        </div>
+      </label>
+
+      <div class="upload-actions">
+        <button type="submit" class="btn btn-primary">
+          Preview &amp; Auto-Categorize
+        </button>
+        <a href="{{ url_for('dashboard') }}" class="btn btn-ghost">Back to Dashboard</a>
+      </div>
+    </form>
+  </section>
+
+  <!-- Preview & Confirm Table -->
+  {% if preview_rows is not none %}
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">2. Preview &amp; Confirm Bulk Import</h2>
+          <p class="card-subtitle">
+            File: <strong>{{ stats.filename }}</strong> ({{ stats.source }}) &middot;
+            Columns detected: <code>{{ stats.detected_columns|join(', ') }}</code>
+            {% if stats.skipped_invalid %} &middot; {{ stats.skipped_invalid }} header/invalid row(s) ignored{% endif %}
+          </p>
+        </div>
+        <div class="stat-badges">
+          <span class="chip">{{ stats.new_count }} New</span>
+          {% if stats.duplicate_count %}
+            <span class="chip chip-warning">{{ stats.duplicate_count }} Duplicate(s)</span>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if stats.truncated %}
+        <div class="alert-banner alert-warning" style="margin-bottom: 14px;">
+          <div class="alert-body">
+            <strong>Preview Capped</strong>
+            <p>Only the first {{ preview_rows|length }} rows are shown to keep memory usage low. Split larger statements into monthly CSVs.</p>
+          </div>
+        </div>
+      {% endif %}
+
+      <form method="POST" action="{{ url_for('import_confirm') }}" id="import-confirm-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="row_count" value="{{ preview_rows|length }}" />
+
+        <div class="preview-toolbar">
+          <div class="btn-group">
+            <button type="button" class="btn btn-secondary btn-sm" id="select-non-dup">Select Non-Duplicates</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="select-none">Clear All</button>
+          </div>
+          <span class="preview-counter" id="import-selected-count">{{ stats.new_count }} row(s) selected for import</span>
+        </div>
+
+        <div class="table-wrap">
+          <table class="tx-table preview-table">
+            <thead>
+              <tr>
+                <th style="width: 44px;">Add</th>
+                <th>Date</th>
+                <th>Description / Narration</th>
+                <th>Type</th>
+                <th>Category</th>
+                <th class="text-right">Amount ({{ currency }})</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in preview_rows %}
+                {% set i = loop.index0 %}
+                <tr class="{% if row.is_duplicate %}row-duplicate{% endif %}">
+                  <td>
+                    <input
+                      type="checkbox"
+                      name="include_{{ i }}"
+                      value="1"
+                      class="import-check"
+                      data-is-dup="{{ '1' if row.is_duplicate else '0' }}"
+                      {% if not row.is_duplicate %}checked{% endif %}
+                      aria-label="Include row {{ i + 1 }}"
+                    />
+                  </td>
+                  <td>
+                    <input type="date" name="date_{{ i }}" value="{{ row.date }}" class="table-input" required />
+                  </td>
+                  <td>
+                    <input type="text" name="description_{{ i }}" value="{{ row.description }}" maxlength="200" class="table-input table-input-wide" />
+                    <span class="rule-hint">{{ row.rule_match }}</span>
+                  </td>
+                  <td>
+                    <select name="type_{{ i }}" class="table-select">
+                      <option value="expense" {% if row.type == 'expense' %}selected{% endif %}>Expense</option>
+                      <option value="income" {% if row.type == 'income' %}selected{% endif %}>Income</option>
+                    </select>
+                  </td>
+                  <td>
+                    <select name="category_{{ i }}" class="table-select">
+                      {% for cat in all_categories %}
+                        <option value="{{ cat }}" {% if row.category == cat %}selected{% endif %}>{{ cat }}</option>
+                      {% endfor %}
+                    </select>
+                  </td>
+                  <td class="text-right">
+                    <input type="number" step="0.01" min="0.01" name="amount_{{ i }}" value="{{ '%.2f'|format(row.amount) }}" class="table-input table-input-num" required />
+                  </td>
+                  <td>
+                    {% if row.is_duplicate %}
+                      <span class="type-pill pill-warning" title="Skipped automatically on confirm">{{ row.dup_reason }}</span>
+                    {% else %}
+                      <span class="type-pill type-income">Ready</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="confirm-bar">
+          <p class="card-subtitle">Duplicates are also re-verified atomically inside SQLite before inserting.</p>
+          <div class="btn-group">
+            <a href="{{ url_for('import_statement') }}" class="btn btn-ghost">Cancel</a>
+            <button type="submit" class="btn btn-primary" id="confirm-import-btn">
+              Confirm &amp; Import Selected Rows
+            </button>
+          </div>
+        </div>
+      </form>
+    </section>
+  {% endif %}
+</div>
+{% endblock %}
