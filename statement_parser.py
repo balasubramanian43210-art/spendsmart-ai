@@ -1,7 +1,8 @@
-"""Lightweight in-memory CSV & optional PDF bank statement parser.
+"""In-memory CSV & PDF bank statement parser.
 
-Uses Python standard library only so memory footprint stays minimal on Render
-free tier. Handles common Indian & international bank statement column headers.
+Uses Python standard library for CSV parsing and ``pdfplumber`` for accurate
+table and text-line extraction from digital PDF bank statements. Handles common
+Indian & international bank statement column headers.
 """
 
 import calendar
@@ -108,10 +109,35 @@ _DATE_FORMATS = (
 )
 
 _CLEAN_AMOUNT_RE = re.compile(r"(?:rs\.?|inr|₹|\$|€|£|,|\s)+", re.IGNORECASE)
+_PDF_DATE_TOKEN = (
+    r"\d{4}-\d{2}-\d{2}"
+    r"|\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}"
+    r"|\d{1,2}[\s\-][A-Za-z]{3,9}[\s\-]\d{2,4}"
+)
+_PDF_AMOUNT_TOKEN = r"(?:(?:₹|Rs\.?|INR)\s*)?(?:\(\s*)?[\d,]+\.\d{1,2}(?:\s*\))?(?:\s*(?:DR|CR|Dr|Cr|Dr\.|Cr\.|debit|credit))?"
 _PDF_LINE_TX_RE = re.compile(
-    r"(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}|\d{1,2}[\s\-][A-Za-z]{3}[\s\-]\d{2,4})"
-    r"\s+(.+?)\s+"
-    r"(?:₹|Rs\.?|INR)?\s*([\d,]+\.\d{1,2}|[\d,]+)\s*(DR|CR|Dr|Cr|debit|credit)?\s*$"
+    rf"^({_PDF_DATE_TOKEN})"
+    rf"(?:\s+(?:{_PDF_DATE_TOKEN}))?"  # Optional second Value Date column
+    rf"\s+(.+?)\s+"
+    rf"(?:₹|Rs\.?|INR)?\s*([\d,]+\.\d{{1,2}}|[\d,]+)\s*(DR|CR|Dr|Cr|Dr\.|Cr\.|debit|credit)?\s*$"
+)
+_PDF_LINE_WITH_BALANCE_RE = re.compile(
+    rf"^({_PDF_DATE_TOKEN})"
+    rf"(?:\s+(?:{_PDF_DATE_TOKEN}))?"  # Optional Value Date column
+    rf"\s+(.+?)\s+"
+    rf"(-?{_PDF_AMOUNT_TOKEN})\s+"
+    rf"(-?{_PDF_AMOUNT_TOKEN})\s*$"
+)
+_PDF_SKIP_LINE_RE = re.compile(
+    r"^(?:opening balance|closing balance|brought forward|carried forward|total|page \d+|statement period|account (?:no|number|summary))",
+    re.IGNORECASE,
+)
+_PDF_SKIP_DESC_RE = re.compile(
+    r"^(?:opening balance|closing balance|brought forward|carried forward|balance b/f|balance c/f|b/f|c/f|subtotal|grand total)\b",
+    re.IGNORECASE,
+)
+_MULTI_AMOUNT_END_RE = re.compile(
+    rf"^(.*?)\s+(-?(?:₹|Rs\.?|INR)?\s*[\d,]+\.\d{{1,2}}\s*(?:DR|CR|Dr|Cr)?)\s+(-?(?:₹|Rs\.?|INR)?\s*[\d,]+\.\d{{1,2}}\s*(?:DR|CR|Dr|Cr)?)$"
 )
 
 
@@ -227,6 +253,78 @@ def _build_dedup_key(tx_date: str, amount: float, description: str) -> tuple[str
     return (tx_date, round(float(amount), 2), normalize_description_key(description))
 
 
+def _clean_cell_text(value: Any) -> str:
+    """Normalize whitespace and line breaks inside CSV/PDF table cells."""
+    return re.sub(r"\s+", " ", str(value if value is not None else "")).strip()
+
+
+def _parse_row_with_col_map(
+    row: list[str], col_map: dict[str, int]
+) -> Optional[dict[str, Any]]:
+    """Convert a single table row into a normalized transaction dict using ``col_map``."""
+    def _cell(name: str) -> str:
+        idx = col_map.get(name)
+        if idx is None or idx >= len(row):
+            return ""
+        return _clean_cell_text(row[idx])
+
+    raw_date = _cell("date")
+    if not raw_date:
+        return None
+    tx_date = parse_flexible_date(raw_date)
+    if not tx_date:
+        return None
+
+    description = _cell("description") or "Bank Transaction"
+    tx_type: Optional[str] = None
+    amount: Optional[float] = None
+
+    debit_val, debit_inferred = (
+        parse_amount_value(_cell("debit")) if "debit" in col_map else (None, None)
+    )
+    credit_val, credit_inferred = (
+        parse_amount_value(_cell("credit")) if "credit" in col_map else (None, None)
+    )
+
+    if debit_val and not credit_val:
+        amount, tx_type = debit_val, debit_inferred or "expense"
+    elif credit_val and not debit_val:
+        amount, tx_type = credit_val, credit_inferred or "income"
+    elif "amount" in col_map:
+        amount, inferred = parse_amount_value(_cell("amount"))
+        raw_type = _cell("type").lower().rstrip(".")
+        if raw_type in {"cr", "credit", "income", "deposit", "c"}:
+            tx_type = "income"
+        elif raw_type in {"dr", "debit", "expense", "withdrawal", "d"}:
+            tx_type = "expense"
+        else:
+            tx_type = inferred or "expense"
+    elif debit_val and credit_val:
+        # Rare case where both columns hold numbers; pick debit as outflow.
+        amount, tx_type = debit_val, "expense"
+
+    if not amount or amount <= 0:
+        return None
+
+    return {
+        "date": tx_date,
+        "description": description,
+        "amount": amount,
+        "type": tx_type or "expense",
+    }
+
+
+def _find_header_in_rows(
+    rows: list[list[str]], max_scan: int = 25
+) -> tuple[Optional[int], Optional[dict[str, int]]]:
+    """Find the first header row matching known bank statement column aliases."""
+    for idx, row in enumerate(rows[:max_scan]):
+        detected = _detect_columns(row)
+        if detected:
+            return idx, detected
+    return None, None
+
+
 def _finalize_parsed_rows(
     raw_rows: list[dict[str, Any]],
     existing_keys: set[tuple[str, float, str]],
@@ -303,14 +401,7 @@ def parse_csv_statement(
         return [], {}, "No rows found in CSV file."
 
     # Find header row within first 25 lines (skips bank metadata banners).
-    header_idx: Optional[int] = None
-    col_map: Optional[dict[str, int]] = None
-    for idx, row in enumerate(all_rows[:25]):
-        detected = _detect_columns(row)
-        if detected:
-            header_idx = idx
-            col_map = detected
-            break
+    header_idx, col_map = _find_header_in_rows(all_rows, max_scan=25)
 
     if header_idx is None or col_map is None:
         return (
@@ -323,50 +414,11 @@ def parse_csv_statement(
     skipped_invalid = 0
 
     for row in all_rows[header_idx + 1 :]:
-        def _cell(name: str) -> str:
-            idx = col_map.get(name)
-            if idx is None or idx >= len(row):
-                return ""
-            return row[idx].strip()
-
-        tx_date = parse_flexible_date(_cell("date"))
-        if not tx_date:
+        item = _parse_row_with_col_map(row, col_map)
+        if item is None:
             skipped_invalid += 1
             continue
-
-        description = _cell("description") or "Bank Transaction"
-        tx_type: Optional[str] = None
-        amount: Optional[float] = None
-
-        debit_val, _ = parse_amount_value(_cell("debit")) if "debit" in col_map else (None, None)
-        credit_val, _ = parse_amount_value(_cell("credit")) if "credit" in col_map else (None, None)
-
-        if debit_val and not credit_val:
-            amount, tx_type = debit_val, "expense"
-        elif credit_val and not debit_val:
-            amount, tx_type = credit_val, "income"
-        elif "amount" in col_map:
-            amount, inferred = parse_amount_value(_cell("amount"))
-            raw_type = _cell("type").lower()
-            if raw_type in {"cr", "credit", "income", "deposit", "c"}:
-                tx_type = "income"
-            elif raw_type in {"dr", "debit", "expense", "withdrawal", "d"}:
-                tx_type = "expense"
-            else:
-                tx_type = inferred or "expense"
-
-        if not amount or amount <= 0:
-            skipped_invalid += 1
-            continue
-
-        parsed.append(
-            {
-                "date": tx_date,
-                "description": description,
-                "amount": amount,
-                "type": tx_type or "expense",
-            }
-        )
+        parsed.append(item)
 
     if not parsed:
         return [], {}, "No valid transaction rows could be parsed from the CSV."
@@ -382,6 +434,271 @@ def parse_csv_statement(
         "detected_columns": list(col_map.keys()),
     }
     return preview, stats, None
+
+
+def _extract_pdf_with_pdfplumber(
+    raw_bytes: bytes,
+) -> tuple[list[dict[str, Any]], list[str], str, int, Optional[str]]:
+    """Extract tables first, then transaction text lines, using ``pdfplumber``.
+
+    Returns ``(parsed_rows, detected_columns, source_label, skipped_invalid, error)``.
+    Raises ``ImportError`` when ``pdfplumber`` is not installed so the caller can
+    gracefully fall back to lightweight extraction.
+    """
+    import pdfplumber  # type: ignore[import-not-found]
+
+    table_parsed: list[dict[str, Any]] = []
+    table_skipped = 0
+    detected_columns: list[str] = []
+    active_col_map: Optional[dict[str, int]] = None
+    page_texts: list[str] = []
+
+    try:
+        with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+            pages = pdf.pages[:30]
+            for page in pages:
+                # 1. Extract structured tables on each page.
+                tables = page.extract_tables() or []
+                for table in tables:
+                    cleaned_rows = [
+                        [_clean_cell_text(cell) for cell in row]
+                        for row in table
+                        if row and any(_clean_cell_text(cell) for cell in row)
+                    ]
+                    if not cleaned_rows:
+                        continue
+
+                    header_idx, col_map = _find_header_in_rows(cleaned_rows, max_scan=10)
+                    if header_idx is not None and col_map is not None:
+                        active_col_map = col_map
+                        if not detected_columns:
+                            detected_columns = list(col_map.keys())
+                        data_rows = cleaned_rows[header_idx + 1 :]
+                    elif active_col_map is not None:
+                        # Multi-page continuation table without repeated header.
+                        data_rows = cleaned_rows
+                    else:
+                        continue
+
+                    for row in data_rows:
+                        item = _parse_row_with_col_map(row, active_col_map)
+                        if item is None:
+                            table_skipped += 1
+                            continue
+                        table_parsed.append(item)
+
+                # Keep page text ready if table extraction produces no rows.
+                if not table_parsed:
+                    page_text = page.extract_text() or ""
+                    if page_text.strip():
+                        page_texts.append(page_text)
+
+            if table_parsed:
+                return table_parsed, detected_columns, "PDF (table extraction)", table_skipped, None
+
+            # 2. Fallback to text-based table extraction for borderless bank statements.
+            text_table_parsed: list[dict[str, Any]] = []
+            text_table_skipped = 0
+            text_cols: list[str] = []
+            active_text_map: Optional[dict[str, int]] = None
+            text_table_settings = {
+                "vertical_strategy": "text",
+                "horizontal_strategy": "text",
+                "intersection_tolerance": 5,
+            }
+            for page in pages:
+                tables = page.extract_tables(table_settings=text_table_settings) or []
+                for table in tables:
+                    cleaned_rows = [
+                        [_clean_cell_text(cell) for cell in row]
+                        for row in table
+                        if row and any(_clean_cell_text(cell) for cell in row)
+                    ]
+                    if not cleaned_rows:
+                        continue
+                    header_idx, col_map = _find_header_in_rows(cleaned_rows, max_scan=15)
+                    if header_idx is not None and col_map is not None:
+                        active_text_map = col_map
+                        if not text_cols:
+                            text_cols = list(col_map.keys())
+                        data_rows = cleaned_rows[header_idx + 1 :]
+                    elif active_text_map is not None:
+                        data_rows = cleaned_rows
+                    else:
+                        continue
+
+                    for row in data_rows:
+                        item = _parse_row_with_col_map(row, active_text_map)
+                        if item is None:
+                            text_table_skipped += 1
+                            continue
+                        text_table_parsed.append(item)
+
+            if text_table_parsed:
+                return (
+                    text_table_parsed,
+                    text_cols,
+                    "PDF (text table extraction)",
+                    text_table_skipped,
+                    None,
+                )
+    except Exception as exc:
+        err_text = str(exc).lower()
+        if "password" in err_text or "encrypt" in err_text:
+            return (
+                [],
+                [],
+                "",
+                0,
+                "This PDF appears to be password-protected. Please unlock it or export it as CSV.",
+            )
+        return (
+            [],
+            [],
+            "",
+            0,
+            "Could not read this PDF file. Please verify it is a valid, uncorrupted bank statement PDF.",
+        )
+
+    # 3. Fallback to regex line-by-line parsing from extracted page text.
+    combined_text = "\n".join(page_texts)
+    if not combined_text.strip():
+        return (
+            [],
+            [],
+            "",
+            0,
+            "No selectable text could be extracted from this PDF (it may be scanned or image-only). Please export your statement as CSV or upload a digital text PDF.",
+        )
+
+    line_parsed, line_cols = _parse_pdf_text_lines(combined_text)
+    if not line_parsed:
+        return (
+            [],
+            [],
+            "",
+            0,
+            "Text was found in the PDF, but no transaction rows matched standard Date + Description + Amount/Debit/Credit patterns. Please check the statement format or upload a CSV file.",
+        )
+    return line_parsed, line_cols, "PDF (text lines)", 0, None
+
+
+def _infer_tx_type_from_description(description: str) -> str:
+    """Infer income vs expense from common narration cues when DR/CR is absent."""
+    lower = description.lower()
+    income_cues = (
+        "salary",
+        "payroll",
+        "neft cr",
+        "credit",
+        "deposit",
+        "refund",
+        "cashback",
+        "interest",
+        "dividend",
+        "received",
+        "bonus",
+        "stipend",
+        "allowance",
+        "scholarship",
+        "freelance",
+        "cr/",
+    )
+    if any(cue in lower for cue in income_cues):
+        return "income"
+    return "expense"
+
+
+def _parse_pdf_text_lines(extracted: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """Parse transaction rows from raw PDF text lines.
+
+    Handles single-amount lines (``Date Desc Amount [Dr/Cr]``),
+    two-column lines with running balance (``Date Desc Amount [Dr/Cr] Balance``),
+    and simple debit/credit keyword inference.
+    """
+    parsed: list[dict[str, Any]] = []
+    saw_balance_pattern = False
+
+    for raw_line in extracted.splitlines():
+        line = re.sub(r"\s+", " ", raw_line).strip()
+        if len(line) < 10 or _PDF_SKIP_LINE_RE.match(line):
+            continue
+
+        # Prefer matching "<date> <desc> <txn_amount> <running_balance>" first
+        # so the running balance is not mistaken for the transaction amount.
+        mb = _PDF_LINE_WITH_BALANCE_RE.match(line)
+        if mb:
+            tx_date = parse_flexible_date(mb.group(1))
+            if tx_date:
+                desc = mb.group(2).strip(" -|")
+                if _PDF_SKIP_DESC_RE.match(desc):
+                    continue
+                amt_raw = mb.group(3).strip()
+                bal_raw = mb.group(4).strip()
+                # Handle lines with separate Debit, Credit, and Balance columns.
+                amount: Optional[float] = None
+                inferred: Optional[str] = None
+                m_extra = _MULTI_AMOUNT_END_RE.match(desc + " " + amt_raw)
+                if m_extra and "." in amt_raw and "." in bal_raw:
+                    debit_val, debit_inf = parse_amount_value(m_extra.group(2).strip())
+                    credit_val, credit_inf = parse_amount_value(m_extra.group(3).strip())
+                    if debit_val and not credit_val:
+                        desc = m_extra.group(1).strip(" -|")
+                        amount = debit_val
+                        inferred = debit_inf or "expense"
+                    elif credit_val and not debit_val:
+                        desc = m_extra.group(1).strip(" -|")
+                        amount = credit_val
+                        inferred = credit_inf or "income"
+                    else:
+                        desc = m_extra.group(1).strip(" -|")
+                        amount = debit_val or credit_val
+                        inferred = debit_inf or credit_inf
+                else:
+                    amount, inferred = parse_amount_value(amt_raw)
+                if amount:
+                    saw_balance_pattern = True
+                    tx_type = inferred or _infer_tx_type_from_description(desc)
+                    parsed.append(
+                        {
+                            "date": tx_date,
+                            "description": desc or "PDF Statement Entry",
+                            "amount": amount,
+                            "type": tx_type,
+                        }
+                    )
+                    continue
+
+        m = _PDF_LINE_TX_RE.search(line)
+        if not m:
+            continue
+        tx_date = parse_flexible_date(m.group(1))
+        if not tx_date:
+            continue
+        desc = m.group(2).strip(" -|")
+        if _PDF_SKIP_DESC_RE.match(desc):
+            continue
+        amount, inferred = parse_amount_value(m.group(3))
+        if not amount:
+            continue
+        flag = (m.group(4) or "").lower().rstrip(".")
+        if flag in {"cr", "credit"}:
+            tx_type = "income"
+        elif flag in {"dr", "debit"}:
+            tx_type = "expense"
+        else:
+            tx_type = inferred or _infer_tx_type_from_description(desc)
+        parsed.append(
+            {
+                "date": tx_date,
+                "description": desc or "PDF Statement Entry",
+                "amount": amount,
+                "type": tx_type,
+            }
+        )
+
+    detected = ["date", "description", "debit/credit", "balance"] if saw_balance_pattern else ["date", "description", "amount"]
+    return parsed, detected
 
 
 def _extract_pdf_text_lightweight(raw_bytes: bytes) -> str:
@@ -453,69 +770,52 @@ def parse_pdf_statement(
     existing_keys: set[tuple[str, float, str]],
     custom_rules: Optional[Iterable[Mapping[str, Any]]] = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any], Optional[str]]:
-    """Optional lightweight PDF text fallback parser."""
+    """Parse an in-memory PDF bank statement using ``pdfplumber``.
+
+    Extracts structured tables first (Date, Description/Narration, Debit, Credit,
+    or Amount) across all pages, then falls back to text-table and transaction
+    line parsing. If ``pdfplumber`` is unavailable, uses a lightweight fallback.
+    """
     if not raw_bytes:
         return [], {}, "Uploaded PDF file is empty."
     if len(raw_bytes) > MAX_UPLOAD_BYTES:
         return [], {}, "PDF file is too large. Please keep uploads under 2 MB."
-    if not raw_bytes.startswith(b"%PDF"):
+    if b"%PDF" not in raw_bytes[:1024]:
         return [], {}, "Invalid PDF file header."
 
-    extracted = _extract_pdf_text_lightweight(raw_bytes)
-    if not extracted.strip():
-        return (
-            [],
-            {},
-            "No selectable text could be extracted from this PDF (it may be scanned or encrypted). Please export your statement as CSV for best accuracy.",
+    try:
+        parsed, detected_cols, source_label, skipped_invalid, err = _extract_pdf_with_pdfplumber(
+            raw_bytes
         )
-
-    parsed: list[dict[str, Any]] = []
-    for raw_line in extracted.splitlines():
-        line = re.sub(r"\s+", " ", raw_line).strip()
-        if len(line) < 10:
-            continue
-        m = _PDF_LINE_TX_RE.search(line)
-        if not m:
-            continue
-        tx_date = parse_flexible_date(m.group(1))
-        if not tx_date:
-            continue
-        desc = m.group(2).strip(" -|")
-        amount, inferred = parse_amount_value(m.group(3))
-        if not amount:
-            continue
-        flag = (m.group(4) or "").lower()
-        if flag in {"cr", "credit"}:
-            tx_type = "income"
-        elif flag in {"dr", "debit"}:
-            tx_type = "expense"
-        else:
-            tx_type = inferred or "expense"
-        parsed.append(
-            {
-                "date": tx_date,
-                "description": desc or "PDF Statement Entry",
-                "amount": amount,
-                "type": tx_type,
-            }
-        )
-
-    if not parsed:
-        return (
-            [],
-            {},
-            "Text was found in the PDF, but no transaction rows matched standard date + amount patterns. Please upload a CSV bank statement instead.",
-        )
+        if err:
+            return [], {}, err
+    except ImportError:
+        extracted = _extract_pdf_text_lightweight(raw_bytes)
+        if not extracted.strip():
+            return (
+                [],
+                {},
+                "PDF parsing requires pdfplumber (not currently installed). Please install requirements.txt or upload a CSV bank statement.",
+            )
+        parsed, detected_cols = _parse_pdf_text_lines(extracted)
+        if not parsed:
+            return (
+                [],
+                {},
+                "Text was found in the PDF, but no transaction rows matched standard date + amount patterns. Install pdfplumber for full PDF table extraction or upload a CSV statement.",
+            )
+        source_label = "PDF (lightweight text fallback)"
+        skipped_invalid = 0
 
     preview, dup_count = _finalize_parsed_rows(parsed, existing_keys, custom_rules)
     stats = {
-        "source": "PDF (lightweight text fallback)",
+        "source": source_label,
         "total_parsed": len(preview),
         "new_count": len(preview) - dup_count,
         "duplicate_count": dup_count,
-        "skipped_invalid": 0,
+        "skipped_invalid": skipped_invalid,
         "truncated": len(parsed) > MAX_PREVIEW_ROWS,
-        "detected_columns": ["date", "description", "amount"],
+        "detected_columns": detected_cols,
     }
     return preview, stats, None
 

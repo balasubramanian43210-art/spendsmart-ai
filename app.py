@@ -1011,7 +1011,7 @@ def download_sample_csv() -> Any:
 @app.route("/import/preview", methods=["POST"])
 @login_required
 def import_preview() -> Any:
-    """Parse an uploaded CSV or lightweight PDF in memory and show preview table."""
+    """Parse an uploaded CSV or PDF bank statement in memory and show preview table."""
     if not _validate_csrf_if_form():
         flash("Invalid request token. Please refresh and try again.", "danger")
         return redirect(url_for("import_statement"))
@@ -1040,7 +1040,7 @@ def import_preview() -> Any:
         preview_rows, stats, error = (
             [],
             {},
-            "Unsupported file type. Please upload a .csv (recommended) or text-based .pdf statement.",
+            "Unsupported file type. Please upload a .csv or .pdf bank statement.",
         )
 
     if error:
