@@ -1,0 +1,537 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · SpendSmart AI{% endblock %}
+
+{% block content %}
+<div
+  class="dashboard"
+  id="dashboard-root"
+  data-month="{{ selected_month }}"
+  data-currency="{{ currency }}"
+  data-charts-url="{{ url_for('api_charts', month=selected_month) }}"
+>
+  <!-- Dashboard Header -->
+  <section class="dash-header">
+    <div>
+      <p class="eyebrow">Overview &middot; {{ month_label }}</p>
+      <h1 class="dash-title">Hi, {{ user['name'].split()[0] }}</h1>
+    </div>
+
+    <div class="dash-controls">
+      <form method="GET" action="{{ url_for('dashboard') }}" class="month-picker-form" id="month-form">
+        <label for="month-select" class="sr-only">Select month</label>
+        <input
+          id="month-select"
+          type="month"
+          name="month"
+          value="{{ selected_month }}"
+          class="month-input"
+          aria-label="Select month"
+        />
+        {% if selected_category %}
+          <input type="hidden" name="category" value="{{ selected_category }}" />
+        {% endif %}
+        {% if selected_type %}
+          <input type="hidden" name="type" value="{{ selected_type }}" />
+        {% endif %}
+      </form>
+
+      <button type="button" class="btn btn-primary" id="open-add-modal">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+          <path d="M12 5v14M5 12h14"/>
+        </svg>
+        <span>Add Transaction</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- Budget Alert Banner (80% warning / 100%+ danger) -->
+  {% if budget_alert %}
+    <section class="alert-banner alert-{{ budget_alert.level }}" role="alert">
+      <div class="alert-icon" aria-hidden="true">
+        {% if budget_alert.level == 'danger' %}
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>
+          </svg>
+        {% else %}
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/>
+            <path d="M12 9v4M12 17h.01"/>
+          </svg>
+        {% endif %}
+      </div>
+      <div class="alert-body">
+        <strong>{{ budget_alert.title }}</strong>
+        <p>{{ budget_alert.message }}</p>
+      </div>
+    </section>
+  {% endif %}
+
+  <!-- KPI Cards -->
+  <section class="kpi-grid" aria-label="Key financial metrics">
+    <article class="kpi-card">
+      <div class="kpi-top">
+        <span class="kpi-label">Monthly Income</span>
+        <span class="kpi-icon kpi-income" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 19V5M5 12l7-7 7 7"/>
+          </svg>
+        </span>
+      </div>
+      <p class="kpi-value text-income">{{ currency }}{{ "%.2f"|format(monthly_income) }}</p>
+      <span class="kpi-foot">{{ month_label }}</span>
+    </article>
+
+    <article class="kpi-card">
+      <div class="kpi-top">
+        <span class="kpi-label">Monthly Expense</span>
+        <span class="kpi-icon kpi-expense" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 5v14M19 12l-7 7-7-7"/>
+          </svg>
+        </span>
+      </div>
+      <p class="kpi-value text-expense">{{ currency }}{{ "%.2f"|format(monthly_expense) }}</p>
+      <span class="kpi-foot">{{ month_label }}</span>
+    </article>
+
+    <article class="kpi-card">
+      <div class="kpi-top">
+        <span class="kpi-label">Weekly Expense</span>
+        <span class="kpi-icon kpi-weekly" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>
+          </svg>
+        </span>
+      </div>
+      <p class="kpi-value">{{ currency }}{{ "%.2f"|format(weekly_expense) }}</p>
+      <span class="kpi-foot">Last 7 days</span>
+    </article>
+
+    <article class="kpi-card">
+      <div class="kpi-top">
+        <span class="kpi-label">Balance</span>
+        <span class="kpi-icon kpi-balance" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+          </svg>
+        </span>
+      </div>
+      <p class="kpi-value {% if balance < 0 %}text-expense{% else %}text-income{% endif %}">
+        {% if balance < 0 %}-{% endif %}{{ currency }}{{ "%.2f"|format(balance|abs) }}
+      </p>
+      <span class="kpi-foot">
+        {% if analysis.savings_rate is not none %}
+          {{ "%.1f"|format(analysis.savings_rate) }}% savings rate
+        {% else %}
+          Income minus expenses
+        {% endif %}
+      </span>
+    </article>
+
+    <article class="kpi-card">
+      <div class="kpi-top">
+        <span class="kpi-label">Budget Used</span>
+        <span class="kpi-icon kpi-budget" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10Z"/>
+            <path d="M12 6v6l4 2"/>
+          </svg>
+        </span>
+      </div>
+      <p class="kpi-value {% if monthly_budget > 0 and budget_used_pct > 100 %}text-expense{% elif monthly_budget > 0 and budget_used_pct >= 80 %}text-warning{% endif %}">
+        {% if monthly_budget > 0 %}{{ "%.1f"|format(budget_used_pct) }}%{% else %}&mdash;{% endif %}
+      </p>
+      {% if monthly_budget > 0 %}
+        <div class="mini-progress" aria-hidden="true">
+          <div
+            class="mini-progress-fill {% if budget_used_pct > 100 %}fill-danger{% elif budget_used_pct >= 80 %}fill-warning{% else %}fill-ok{% endif %}"
+            style="width: {{ [budget_used_pct, 100]|min }}%"
+          ></div>
+        </div>
+      {% else %}
+        <span class="kpi-foot">Set a budget below</span>
+      {% endif %}
+    </article>
+  </section>
+
+  <!-- Interactive Charts Row -->
+  <section class="charts-grid" aria-label="Spending visualizations">
+    <article class="card chart-card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Category Breakdown</h2>
+          <p class="card-subtitle">Expense share for {{ month_label }}</p>
+        </div>
+        <span class="chip" id="doughnut-total">{{ currency }}{{ "%.2f"|format(monthly_expense) }}</span>
+      </div>
+      <div class="chart-stage doughnut-stage">
+        <canvas id="categoryChart" aria-label="Expense breakdown doughnut chart" role="img"></canvas>
+        <div class="chart-empty hidden" id="category-empty">
+          <p>No expenses recorded for {{ month_label }} yet.</p>
+          <span>Add an expense to see your category breakdown.</span>
+        </div>
+      </div>
+    </article>
+
+    <article class="card chart-card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Last 30 Days Trend</h2>
+          <p class="card-subtitle">Daily spending vs. income</p>
+        </div>
+        <span class="chip chip-soft">Rolling 30d</span>
+      </div>
+      <div class="chart-stage line-stage">
+        <canvas id="trendChart" aria-label="Last 30 days spending trend line chart" role="img"></canvas>
+      </div>
+    </article>
+  </section>
+
+  <!-- AI Tips + Monthly Budget Row -->
+  <section class="insights-grid">
+    <article class="card ai-card">
+      <div class="card-header">
+        <div class="ai-heading">
+          <span class="ai-sparkle" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
+            </svg>
+          </span>
+          <div>
+            <h2 class="card-title">AI Spending Tips</h2>
+            <p class="card-subtitle">Personalized advice based on your {{ month_label }} activity</p>
+          </div>
+        </div>
+        {% if analysis.top_category %}
+          <span class="chip chip-indigo">Top: {{ analysis.top_category }}</span>
+        {% endif %}
+      </div>
+
+      <ul class="tips-list">
+        {% for tip in analysis.tips %}
+          <li class="tip-item">
+            <span class="tip-dot" aria-hidden="true"></span>
+            <span>{{ tip }}</span>
+          </li>
+        {% endfor %}
+      </ul>
+    </article>
+
+    <article class="card budget-card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Monthly Budget</h2>
+          <p class="card-subtitle">Alerts trigger at 80% warning &amp; over 100% danger</p>
+        </div>
+      </div>
+
+      {% if monthly_budget > 0 %}
+        <div class="budget-stats">
+          <div>
+            <span class="stat-label">Spent</span>
+            <strong class="stat-val">{{ currency }}{{ "%.2f"|format(monthly_expense) }}</strong>
+          </div>
+          <div>
+            <span class="stat-label">Limit</span>
+            <strong class="stat-val">{{ currency }}{{ "%.2f"|format(monthly_budget) }}</strong>
+          </div>
+          <div>
+            <span class="stat-label">{% if budget_remaining < 0 %}Over by{% else %}Remaining{% endif %}</span>
+            <strong class="stat-val {% if budget_remaining < 0 %}text-expense{% else %}text-income{% endif %}">
+              {{ currency }}{{ "%.2f"|format(budget_remaining|abs) }}
+            </strong>
+          </div>
+        </div>
+
+        <div class="progress-track" role="progressbar" aria-valuenow="{{ budget_used_pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="Monthly budget used">
+          <div
+            class="progress-fill {% if budget_used_pct > 100 %}fill-danger{% elif budget_used_pct >= 80 %}fill-warning{% else %}fill-ok{% endif %}"
+            style="width: {{ [budget_used_pct, 100]|min }}%"
+          ></div>
+          <span class="progress-marker" style="left: 80%" title="80% warning threshold"></span>
+        </div>
+        <p class="progress-caption">{{ "%.1f"|format(budget_used_pct) }}% used (warning line at 80%)</p>
+      {% else %}
+        <div class="budget-empty-note">
+          No monthly budget set yet. Enter a target limit below to enable smart alerts.
+        </div>
+      {% endif %}
+
+      <form method="POST" action="{{ url_for('update_budget') }}" class="budget-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="return_month" value="{{ selected_month }}" />
+        <input type="hidden" name="return_category" value="{{ selected_category }}" />
+        <input type="hidden" name="return_type" value="{{ selected_type }}" />
+
+        <div class="budget-input-row">
+          <div class="currency-input">
+            <span class="currency-prefix">{{ currency }}</span>
+            <input
+              type="number"
+              name="monthly_budget"
+              step="0.01"
+              min="0"
+              placeholder="e.g. 1500.00"
+              value="{{ '%.2f'|format(monthly_budget) if monthly_budget > 0 else '' }}"
+              aria-label="Monthly budget amount"
+              required
+            />
+          </div>
+          <button type="submit" class="btn btn-primary">Save Budget</button>
+        </div>
+      </form>
+    </article>
+  </section>
+
+  <!-- Transaction History -->
+  <section class="card history-card">
+    <div class="history-header">
+      <div>
+        <h2 class="card-title">Transaction History</h2>
+        <p class="card-subtitle">
+          Showing {{ transactions|length }} record{% if transactions|length != 1 %}s{% endif %} for {{ month_label }}
+          {% if selected_category %}&middot; Category: <strong>{{ selected_category }}</strong>{% endif %}
+          {% if selected_type %}&middot; Type: <strong>{{ selected_type|capitalize }}</strong>{% endif %}
+        </p>
+      </div>
+
+      <form method="GET" action="{{ url_for('dashboard') }}" class="filter-bar">
+        <input type="hidden" name="month" value="{{ selected_month }}" />
+
+        <select name="category" aria-label="Filter by category" class="filter-select">
+          <option value="">All Categories</option>
+          <optgroup label="Expenses">
+            {% for cat in expense_categories %}
+              <option value="{{ cat }}" {% if selected_category == cat %}selected{% endif %}>{{ cat }}</option>
+            {% endfor %}
+          </optgroup>
+          <optgroup label="Income">
+            {% for cat in income_categories if cat not in expense_categories %}
+              <option value="{{ cat }}" {% if selected_category == cat %}selected{% endif %}>{{ cat }}</option>
+            {% endfor %}
+          </optgroup>
+        </select>
+
+        <select name="type" aria-label="Filter by type" class="filter-select">
+          <option value="">All Types</option>
+          <option value="expense" {% if selected_type == 'expense' %}selected{% endif %}>Expense</option>
+          <option value="income" {% if selected_type == 'income' %}selected{% endif %}>Income</option>
+        </select>
+
+        <button type="submit" class="btn btn-secondary btn-sm">Filter</button>
+        {% if selected_category or selected_type %}
+          <a href="{{ url_for('dashboard', month=selected_month) }}" class="btn btn-ghost btn-sm">Reset</a>
+        {% endif %}
+      </form>
+    </div>
+
+    {% if transactions %}
+      <div class="table-wrap">
+        <table class="tx-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Category</th>
+              <th>Description</th>
+              <th>Type</th>
+              <th class="text-right">Amount</th>
+              <th class="text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for tx in transactions %}
+              <tr>
+                <td class="tx-date">{{ tx['date'] }}</td>
+                <td>
+                  <span class="cat-badge cat-{{ tx['category']|lower|replace(' ', '-') }}">
+                    {{ tx['category'] }}
+                  </span>
+                </td>
+                <td class="tx-desc">{{ tx['description'] or '—' }}</td>
+                <td>
+                  <span class="type-pill type-{{ tx['type'] }}">
+                    {{ tx['type']|capitalize }}
+                  </span>
+                </td>
+                <td class="text-right tx-amount {% if tx['type'] == 'income' %}text-income{% else %}text-expense{% endif %}">
+                  {% if tx['type'] == 'income' %}+{% else %}-{% endif %}{{ currency }}{{ "%.2f"|format(tx['amount']) }}
+                </td>
+                <td class="text-right tx-actions">
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    data-edit-tx
+                    data-id="{{ tx['id'] }}"
+                    data-type="{{ tx['type'] }}"
+                    data-category="{{ tx['category'] }}"
+                    data-amount="{{ '%.2f'|format(tx['amount']) }}"
+                    data-description="{{ tx['description'] }}"
+                    data-date="{{ tx['date'] }}"
+                    aria-label="Edit transaction"
+                    title="Edit"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z"/>
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-btn icon-btn-danger"
+                    data-delete-tx
+                    data-id="{{ tx['id'] }}"
+                    data-label="{{ tx['category'] }} ({{ currency }}{{ '%.2f'|format(tx['amount']) }})"
+                    aria-label="Delete transaction"
+                    title="Delete"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                    </svg>
+                  </button>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty-state">
+        <div class="empty-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>
+          </svg>
+        </div>
+        <h3>No transactions found</h3>
+        <p>
+          {% if selected_category or selected_type %}
+            No entries match your active filters. Try resetting filters or adding a new transaction.
+          {% else %}
+            Click <strong>Add Transaction</strong> to log your first income or expense for {{ month_label }}.
+          {% endif %}
+        </p>
+        <button type="button" class="btn btn-primary btn-sm" data-open-add-shortcut>Add Transaction</button>
+      </div>
+    {% endif %}
+  </section>
+</div>
+
+<!-- Add / Edit Transaction Modal -->
+<div class="modal-backdrop hidden" id="tx-modal" role="dialog" aria-modal="true" aria-labelledby="tx-modal-title">
+  <div class="modal-card">
+    <div class="modal-header">
+      <h2 id="tx-modal-title">Add Transaction</h2>
+      <button type="button" class="modal-close" data-close-modal aria-label="Close modal">&times;</button>
+    </div>
+
+    <form
+      method="POST"
+      action="{{ url_for('add_transaction') }}"
+      data-add-action="{{ url_for('add_transaction') }}"
+      data-edit-action-template="/transactions/__ID__/edit"
+      id="tx-form"
+      class="form-stack"
+    >
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="return_month" value="{{ selected_month }}" />
+      <input type="hidden" name="return_category" value="{{ selected_category }}" />
+      <input type="hidden" name="return_type" value="{{ selected_type }}" />
+
+      <div class="field">
+        <label>Type</label>
+        <div class="type-toggle" role="radiogroup" aria-label="Transaction type">
+          <label class="toggle-option">
+            <input type="radio" name="type" value="expense" id="tx-type-expense" checked />
+            <span>Expense</span>
+          </label>
+          <label class="toggle-option">
+            <input type="radio" name="type" value="income" id="tx-type-income" />
+            <span>Income</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="form-row-2">
+        <div class="field">
+          <label for="tx-amount">Amount ({{ currency }})</label>
+          <input
+            id="tx-amount"
+            name="amount"
+            type="number"
+            step="0.01"
+            min="0.01"
+            placeholder="0.00"
+            required
+          />
+        </div>
+
+        <div class="field">
+          <label for="tx-date">Date</label>
+          <input
+            id="tx-date"
+            name="date"
+            type="date"
+            value="{{ today_iso }}"
+            data-default-date="{{ today_iso }}"
+            required
+          />
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="tx-category">Category</label>
+        <select id="tx-category" name="category" required>
+          <optgroup label="Expense Categories" id="opt-group-expense">
+            {% for cat in expense_categories %}
+              <option value="{{ cat }}">{{ cat }}</option>
+            {% endfor %}
+          </optgroup>
+          <optgroup label="Income Categories" id="opt-group-income">
+            {% for cat in income_categories if cat not in expense_categories %}
+              <option value="{{ cat }}">{{ cat }}</option>
+            {% endfor %}
+          </optgroup>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="tx-description">Description <span class="optional-tag">(optional)</span></label>
+        <input
+          id="tx-description"
+          name="description"
+          type="text"
+          maxlength="200"
+          placeholder="e.g. Lunch at campus cafe"
+        />
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-modal>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="tx-submit-btn">Save Transaction</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Delete Confirmation Modal -->
+<div class="modal-backdrop hidden" id="delete-modal" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+  <div class="modal-card modal-sm">
+    <div class="modal-header">
+      <h2 id="delete-modal-title">Delete Transaction?</h2>
+      <button type="button" class="modal-close" data-close-delete aria-label="Close modal">&times;</button>
+    </div>
+    <p class="modal-copy">
+      Are you sure you want to delete <strong id="delete-tx-label">this transaction</strong>? This action cannot be undone.
+    </p>
+    <form method="POST" action="" id="delete-form" data-delete-action-template="/transactions/__ID__/delete">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+      <input type="hidden" name="return_month" value="{{ selected_month }}" />
+      <input type="hidden" name="return_category" value="{{ selected_category }}" />
+      <input type="hidden" name="return_type" value="{{ selected_type }}" />
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" data-close-delete>Cancel</button>
+        <button type="submit" class="btn btn-danger">Delete</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

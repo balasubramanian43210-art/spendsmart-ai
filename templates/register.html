@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}Create Account · SpendSmart AI{% endblock %}
+{% block body_class %}auth-page{% endblock %}
+
+{% block content %}
+<section class="auth-shell">
+  <div class="auth-card">
+    <div class="auth-hero">
+      <span class="auth-badge">Free Student Demo</span>
+      <h1>Take control of every dollar</h1>
+      <p>Set your monthly budget once and let SpendSmart AI surface where your money goes.</p>
+      <ul class="auth-highlights">
+        <li>Fast expense &amp; income logging</li>
+        <li>Category filters &amp; visual analytics</li>
+        <li>Personalized saving suggestions</li>
+      </ul>
+    </div>
+
+    <div class="auth-form-pane">
+      <h2>Create your account</h2>
+      <p class="auth-subtitle">Start tracking your finances in less than a minute.</p>
+
+      <form method="POST" action="{{ url_for('register') }}" class="form-stack" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+
+        <div class="field">
+          <label for="reg-name">Full name</label>
+          <input
+            id="reg-name"
+            name="name"
+            type="text"
+            placeholder="Alex Johnson"
+            value="{{ form_name or '' }}"
+            autocomplete="name"
+            required
+          />
+        </div>
+
+        <div class="field">
+          <label for="reg-email">Email address</label>
+          <input
+            id="reg-email"
+            name="email"
+            type="email"
+            placeholder="you@example.com"
+            value="{{ form_email or '' }}"
+            autocomplete="email"
+            required
+          />
+        </div>
+
+        <div class="field">
+          <label for="reg-password">Password</label>
+          <div class="password-wrap">
+            <input
+              id="reg-password"
+              name="password"
+              type="password"
+              placeholder="At least 8 characters"
+              minlength="8"
+              autocomplete="new-password"
+              required
+            />
+            <button type="button" class="password-toggle" data-toggle-password="reg-password" aria-label="Toggle password visibility">
+              Show
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="reg-confirm">Confirm password</label>
+          <input
+            id="reg-confirm"
+            name="confirm_password"
+            type="password"
+            placeholder="Re-enter your password"
+            minlength="8"
+            autocomplete="new-password"
+            required
+          />
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block btn-lg">Create account</button>
+      </form>
+
+      <p class="auth-switch">
+        Already have an account?
+        <a href="{{ url_for('login') }}">Log in here</a>
+      </p>
+    </div>
+  </div>
+</section>
+{% endblock %}
